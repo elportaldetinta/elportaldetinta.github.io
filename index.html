@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>El Portal de Tinta</title>
+<style>
+:root{--bg:#f7f3ee;--card:#fff;--tx:#231c2b;--ac:#6d2f8f;--on:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#15111b;--card:#211a2b;--tx:#efe9f5;--ac:#c58be6;--on:#1b1024}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:17px/1.6 Georgia,serif}
+main{max-width:40rem;margin:auto;padding:1rem}
+h1,h2,summary{color:var(--ac)}
+article,#panel{background:var(--card);border-radius:1rem;padding:1rem;margin:.75rem 0}
+input,select,textarea,button{width:100%;font:inherit;padding:.6rem;margin:.3rem 0;border-radius:.6rem;border:1px solid var(--ac);background:var(--card);color:var(--tx)}
+button,.btn{background:var(--ac);color:var(--on);cursor:pointer}
+.btn{display:inline-block;padding:.4rem 1rem;border-radius:2rem;text-decoration:none}
+.texto{white-space:pre-wrap}
+</style>
+</head>
+<body>
+<main>
+<h1>El Portal de Tinta</h1>
+<p id="aviso">Cargando…</p>
+<h2>Libros</h2><div id="libro"></div>
+<h2>Noticias</h2><div id="noticia"></div>
+<h2>Spoilers</h2><div id="spoiler"></div>
+
+<details>
+<summary>Administrador</summary>
+<div id="login">
+<input id="correo" type="email" placeholder="Correo">
+<input id="clave" type="password" placeholder="Contraseña">
+<button id="entrar">Entrar</button>
+</div>
+<div id="panel" hidden>
+<select id="tipo"><option value="libro">Libro</option><option value="noticia">Noticia</option><option value="spoiler">Spoiler</option></select>
+<input id="titulo" placeholder="Título">
+<textarea id="texto" rows="6" placeholder="Texto, sinopsis o capítulos"></textarea>
+<label>PDF del libro (opcional)<input id="pdf" type="file" accept="application/pdf"></label>
+<button id="publicar">Publicar</button>
+<button id="salir">Cerrar sesión</button>
+</div>
+<p id="estado" role="status"></p>
+</details>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script>
+const db = supabase.createClient("https://npdsvmqfxdfylhlhzgmo.supabase.co", "sb_publishable_r8NpmTx8ZfrVh1IuPVUynw_MDi5tItL");
+const $ = id => document.getElementById(id);
+let admin = false;
+
+function el(tag, texto, padre) {
+  const e = document.createElement(tag);
+  e.textContent = texto || "";
+  padre.appendChild(e);
+  return e;
+}
+
+async function cargar() {
+  const { data, error } = await db.from("publicaciones").select("*").order("creado", { ascending: false });
+  if (error) { $("aviso").textContent = "Error: " + error.message; return; }
+  $("aviso").textContent = "";
+  ["libro", "noticia", "spoiler"].forEach(t => $(t).textContent = "");
+  data.forEach(p => {
+    const a = el("article", "", $(p.tipo));
+    el("h3", p.titulo, a);
+    if (p.texto) {
+      let caja = a;
+      if (p.tipo !== "noticia") {
+        caja = el("details", "", a);
+        el("summary", p.tipo === "libro" ? "Leer en línea" : "Mostrar spoiler", caja);
+      }
+      el("p", p.texto, caja).className = "texto";
+    }
+    if (p.archivo_url && p.archivo_url.startsWith("https://")) {
+      const l = el("a", "Descargar PDF", a);
+      l.className = "btn";
+      l.href = p.archivo_url + "?download";
+    }
+    if (admin) el("button", "Borrar", a).onclick = async () => {
+      if (!confirm("¿Borrar esta publicación?")) return;
+      const { error } = await db.from("publicaciones").delete().eq("id", p.id);
+      $("estado").textContent = error ? error.message : "Borrado";
+      cargar();
+    };
+  });
+}
+
+async function sesion() {
+  const { data } = await db.auth.getSession();
+  admin = !!data.session;
+  $("login").hidden = admin;
+  $("panel").hidden = !admin;
+  cargar();
+}
+
+$("entrar").onclick = async () => {
+  const { error } = await db.auth.signInWithPassword({ email: $("correo").value.trim(), password: $("clave").value });
+  $("estado").textContent = error ? "No se pudo entrar: " + error.message : "";
+  sesion();
+};
+$("salir").onclick = async () => { await db.auth.signOut(); sesion(); };
+
+$("publicar").onclick = async () => {
+  const titulo = $("titulo").value.trim();
+  if (!titulo) { $("estado").textContent = "Falta el título"; return; }
+  $("publicar").disabled = true;
+  $("estado").textContent = "Publicando…";
+  let archivo_url = null, error = null;
+  const f = $("pdf").files[0];
+  if (f) {
+    const nombre = Date.now() + ".pdf";
+    ({ error } = await db.storage.from("libros").upload(nombre, f, { contentType: "application/pdf" }));
+    if (!error) archivo_url = db.storage.from("libros").getPublicUrl(nombre).data.publicUrl;
+  }
+  if (!error) ({ error } = await db.from("publicaciones").insert({ tipo: $("tipo").value, titulo, texto: $("texto").value, archivo_url }));
+  $("estado").textContent = error ? "Error: " + error.message : "¡Publicado!";
+  if (!error) ["titulo", "texto", "pdf"].forEach(i => $(i).value = "");
+  $("publicar").disabled = false;
+  cargar();
+};
+
+sesion();
+</script>
+</body>
+</html>
